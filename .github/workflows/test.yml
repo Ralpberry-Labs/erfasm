@@ -56,7 +56,9 @@ jobs:
         with:
           python-version: '3.13'
       - name: Build
-        run: make -j4
+        run: |
+          lscpu | grep -E '^(Vendor ID|Model name)'
+          make -j4
       - name: Install Astropy, then pyerfa on top of this library
         working-directory: ${{ runner.temp }}
         run: |

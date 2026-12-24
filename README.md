@@ -1,8 +1,10 @@
 # erfasm
 
+[![test](https://github.com/Ralpberry-Labs/erfasm/actions/workflows/test.yml/badge.svg)](https://github.com/Ralpberry-Labs/erfasm/actions/workflows/test.yml)
+
 [ERFA](https://github.com/liberfa/erfa) is the C library that does the astronomy inside Astropy: where the Earth is, which way its axis points, how a star's catalogue position becomes the angle a telescope has to point at. The processing pipelines for the James Webb and Roman space telescopes both install it through Astropy.
 
-erfasm is ERFA with eight of its slowest functions rewritten in ARM64 and x86-64 assembly. It has the same functions, the same header files and the same arguments. On an Apple M5 Pro those eight run 8 to 41 times faster, and their answers are closer to exact than the original's.
+erfasm is ERFA with eight of its slowest functions rewritten in ARM64 and x86-64 assembly. It has the same functions, the same header files and the same arguments. On an Apple M5 Pro those eight run 8 to 41 times faster, and on the AMD, Intel and ARM machines it was tested on, 10 to 62 times. Their answers are closer to exact than the original's.
 
 ## Speed
 
@@ -30,19 +32,38 @@ Another 46 of ERFA's functions call these eight, so they speed up without being 
 
 These are repeated calls, with everything already in the CPU's caches. A single call with cold caches gains less: 12x for `eraNut00a`, 6x for `eraEpv00` and `eraAtco13`, 2x for `eraS06`.
 
+### On other machines
+
+erfasm's time per call, and how many times faster that is than the original on the same machine:
+
+| Function | Apple M5 Pro, macOS | AMD EPYC 9V74, Linux | Intel Core i7-8700B, macOS | ARM Neoverse-V3, Linux |
+|---|---:|---:|---:|---:|
+| `eraNut00a` | 446 ns, 41x | 855 ns, 62x | 1,402 ns, 37x | 1,175 ns, 34x |
+| `eraXy06` | 510 ns, 40x | 971 ns, 56x | 1,461 ns, 36x | 1,293 ns, 32x |
+| `eraNut00b` | 59 ns, 21x | 96 ns, 31x | 148 ns, 19x | 144 ns, 15x |
+| `eraNut80` | 56 ns, 20x | 92 ns, 35x | 155 ns, 20x | 131 ns, 20x |
+| `eraEpv00` | 679 ns, 15x | 1,014 ns, 41x | 1,524 ns, 25x | 1,861 ns, 18x |
+| `eraDtdb` | 279 ns, 14x | 449 ns, 27x | 620 ns, 23x | 648 ns, 17x |
+| `eraS06` | 69 ns, 8x | 125 ns, 17x | 162 ns, 10x | 164 ns, 10x |
+| `eraAtco13` | 1,746 ns, 16x | 3,002 ns, 36x | 4,529 ns, 21x | 4,027 ns, 18x |
+
+All but the first are GitHub's shared test machines, so expect some noise. On Linux the original was built with both gcc and clang, and the faster of the two is the one compared.
+
 ### In Astropy
 
-| 10,000 different times | Original | erfasm | Faster |
-|---|---:|---:|---:|
-| follow a star across the sky (ICRS to alt-az) | 235 ms | 25 ms | 9x |
-| telescope pointing to sky position (alt-az to ICRS) | 228 ms | 27 ms | 8x |
-| position of the Sun | 98 ms | 14 ms | 7x |
-| position of the Earth | 100 ms | 13 ms | 7x |
-| light travel time to the solar system barycentre | 311 ms | 104 ms | 3x |
-| UTC to TDB | 23 ms | 5.2 ms | 4x |
-| apparent sidereal time | 128 ms | 9.6 ms | 13x |
+Times are for the Apple M5 Pro. The last two columns are GitHub's Linux servers.
 
-Astropy 8.0.3, with pyerfa built from its main branch (commit d80f623, 23 December 2026). "Original" is this same build with the assembly switched off. The pyerfa 2.0.1.5 wheel from PyPI was 6 to 19% slower than that.
+| 10,000 different times | Original | erfasm | Faster | x86-64 server | ARM64 server |
+|---|---:|---:|---:|---:|---:|
+| follow a star across the sky (ICRS to alt-az) | 235 ms | 25 ms | 9x | 20x | 13x |
+| telescope pointing to sky position (alt-az to ICRS) | 228 ms | 27 ms | 8x | 19x | 13x |
+| position of the Sun | 98 ms | 14 ms | 7x | 17x | 12x |
+| position of the Earth | 100 ms | 13 ms | 7x | 19x | 12x |
+| light travel time to the solar system barycentre | 311 ms | 104 ms | 3x | 4x | 4x |
+| UTC to TDB | 23 ms | 5.2 ms | 4x | 9x | 8x |
+| apparent sidereal time | 128 ms | 9.6 ms | 13x | 24x | 15x |
+
+Astropy 8.0.3, with pyerfa built from its main branch (commit d80f623, 23 December 2026). "Original" is this same build with the assembly switched off. On the Mac, the pyerfa 2.0.1.5 wheel from PyPI was 6 to 19% slower than that.
 
 ### Where the speed comes from
 
@@ -55,7 +76,7 @@ Mostly from the method, not from the assembly. `make method` times the original,
 | `eraEpv00` | 10,460 ns | 845 ns | 679 ns |
 | `eraDtdb` | 3,800 ns | 324 ns | 251 ns |
 
-The method is worth 12 to 31 times. Writing it by hand in assembly is worth another 1.2 to 1.4 times over what clang makes of the C.
+The method is worth 12 to 31 times. Writing it by hand in assembly is worth another 1.2 to 1.4 times over what clang makes of the C. On the other machines the assembly was worth 1.2 to 1.7 times over clang, and 1.4 to 2.2 times over gcc.
 
 Compiler settings alone get much less: `-O3 -ffast-math` with a vector maths library made the original 1.1 to 3.3 times faster.
 
@@ -77,10 +98,12 @@ Largest error over 40 random dates within 100 years of 2000, against 50-digit ar
 
 This shows that nothing was lost on the way. It does not make the astronomy better: the models themselves are only good to about 1e-9 rad for nutation and a few kilometres for the Earth's position.
 
-- ERFA's own test programs pass on all three sets of kernels.
-- pyerfa's 424 tests pass, with the assembly and with the original C.
-- Astropy's time and coordinates tests pass, 962 and 1,975 of them, the same as with the PyPI wheel. One of them, `test_angle_with_cds_units_enabled`, depends on the order the tests run in and can fail with either.
-- ARM64 with FCMA, plain ARM64 and x86-64 return the same bits, checked on 100,000 dates per function. The original's last digits differ from one kind of CPU to another.
+Every push is built and tested on GitHub: Linux on x86-64 and ARM64 with gcc and clang, and macOS on Apple silicon and Intel.
+
+- ERFA's own test programs pass on all of them, with all three sets of kernels (ARM64 with FCMA, plain ARM64, and AVX2).
+- pyerfa's 424 tests pass on macOS and on both kinds of Linux.
+- Astropy's time and coordinates tests pass there too. On the Mac 962 and 1,975 of them ran, the same as with the PyPI wheel. One of them, `test_angle_with_cds_units_enabled`, depends on the order the tests run in and can fail with either, so the GitHub run leaves it out.
+- Every machine and every set of kernels returns the same bits, checked on 100,000 dates per function. The original's last digits differ from one kind of machine to another.
 
 ## Build
 
@@ -123,15 +146,17 @@ The angles are not independent, though. Each one is a whole-number mix of the sa
 
 - The rest of ERFA is the original C, including the slow Moon and planet functions `eraMoon98` and `eraPlan94`.
 - The original C also runs when a date is too far out (10,000 years from 2000, or 1,000 for `eraEpv00` and `eraDtdb`) and when an x86-64 CPU has no AVX2 and FMA.
-- The last digits differ from stock ERFA. For dates within 100 years the differences are up to 3e-17 rad for angles, 9 mm for the Earth's position and 1.2e-16 s for clocks. Tests that compare every digit will notice.
+- The last digits differ from stock ERFA. For dates within 100 years the differences were up to 3e-17 rad for angles, 17 mm for the Earth's position and 2e-16 s for clocks. Tests that compare every digit will notice.
 - A call needs up to 25 KB of stack.
 
 ## Untested
 
-- **Linux.** clang and GNU `as` both accept the code and turn it into the same instructions, and it links for 64-bit Linux, but it has not been run there yet.
-- **Real Intel and AMD machines.** Their version gives the right answers under Rosetta on a Mac. Its speed there means nothing, so there are no numbers for it yet.
-- **Windows.** Not supported.
 - **Whole telescope pipelines.** How much time they would save depends on how much of it they spend in ERFA, and that has not been measured.
+- **ARM64 CPUs without the complex-number instructions (FCMA)**, such as the Raspberry Pi 4. The kernels meant for them pass every test, but only newer CPUs have run them.
+- **x86-64 CPUs without AVX2.** They should run the original C. That was tried under emulation only.
+- **Other CPUs**, such as RISC-V and POWER. They should run the original C too, but that has not been tried.
+- **Linux other than Ubuntu 24.04.**
+- **Windows.** Not supported.
 
 ## Files
 
