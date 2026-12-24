@@ -1,0 +1,78 @@
+name: test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kernels:
+    name: ${{ matrix.os }}, ${{ matrix.cc }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, cc: gcc }
+          - { os: ubuntu-24.04, cc: clang }
+          - { os: ubuntu-24.04-arm, cc: gcc }
+          - { os: ubuntu-24.04-arm, cc: clang }
+          - { os: macos-15, cc: clang }
+          - { os: macos-15-intel, cc: clang }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Machine
+        run: |
+          uname -srm
+          if [ "$RUNNER_OS" = Linux ]; then lscpu | grep -E '^(Vendor ID|Model name|CPU\(s\)|Flags)' | cut -c1-2000; else sysctl -n machdep.cpu.brand_string; fi
+          command -v ${{ matrix.cc }} || { sudo apt-get update && sudo apt-get install -y ${{ matrix.cc }}; }
+          ${{ matrix.cc }} --version | head -1
+          if [ "$RUNNER_OS" = Linux ]; then as --version | head -1; fi
+      - name: Build
+        run: make -j4 CC=${{ matrix.cc }}
+      - name: Test
+        run: make test CC=${{ matrix.cc }}
+      - name: Speed
+        run: make bench method CC=${{ matrix.cc }}
+
+  astropy:
+    name: Astropy, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    env:
+      ERFASM_DIR: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Build
+        run: make -j4
+      - name: Install Astropy, then pyerfa on top of this library
+        working-directory: ${{ runner.temp }}
+        run: |
+          pip install astropy==8.0.3 mpmath pytest pytest-astropy pytest-xdist
+          git clone --recurse-submodules https://github.com/liberfa/pyerfa
+          cd pyerfa
+          git checkout --recurse-submodules d80f62348957434a9e7df2a203ad0472e8c394ac
+          PYERFA_USE_SYSTEM_LIBERFA=1 CFLAGS="-I$ERFASM_DIR/vendor/erfa/src" LDFLAGS="-L$ERFASM_DIR/build/$(uname -m)" pip install .
+      - name: Accuracy against 50-digit arithmetic
+        run: make truth PYTHON=python
+      - name: pyerfa's tests
+        working-directory: ${{ runner.temp }}
+        run: python -m pytest --pyargs erfa -q -p no:cacheprovider
+      # The test left out depends on the order the tests run in, with or without this library.
+      - name: Astropy's time and coordinates tests
+        working-directory: ${{ runner.temp }}
+        run: python -m pytest --pyargs astropy.time astropy.coordinates -q -n 4 -p no:cacheprovider -k 'not test_angle_with_cds_units_enabled'
+      - name: Speed
+        run: python bench/astropy_bench.py
